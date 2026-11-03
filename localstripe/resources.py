@@ -17,10 +17,12 @@ import asyncio
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
+import os
 import pickle
 import random
 import re
 import string
+import tempfile
 import time
 
 from dateutil.relativedelta import relativedelta
@@ -34,13 +36,31 @@ from .webhooks import schedule_webhook
 _type = type
 
 
+# Environment variable naming the file the store persists itself to. Without
+# it, the store lives in the platform temporary directory (honouring TMPDIR,
+# TEMP and TMP, see `tempfile.gettempdir`) rather than a hard-coded /tmp, so a
+# test harness or a host with a constrained /tmp can move it, and two servers
+# can be kept from sharing (and overwriting) one state file.
+STATE_PATH_ENV = 'LOCALSTRIPE_STATE_PATH'
+
+
+def state_path():
+    """Path of the file the store is persisted to.
+
+    Resolved on every call, so it follows the environment of the running
+    process rather than the one it was imported in.
+    """
+    return (os.environ.get(STATE_PATH_ENV)
+            or os.path.join(tempfile.gettempdir(), 'localstripe.pickle'))
+
+
 class Store(dict):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
     def try_load_from_disk(self):
         try:
-            with open('/tmp/localstripe.pickle', 'rb') as f:
+            with open(state_path(), 'rb') as f:
                 old = pickle.load(f)
                 self.clear()
                 self.update(old)
@@ -48,7 +68,7 @@ class Store(dict):
             pass
 
     def dump_to_disk(self):
-        with open('/tmp/localstripe.pickle', 'wb') as f:
+        with open(state_path(), 'wb') as f:
             pickle.dump(self, f, protocol=pickle.HIGHEST_PROTOCOL)
 
     def __setitem__(self, *args, **kwargs):

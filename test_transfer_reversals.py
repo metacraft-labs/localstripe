@@ -5,6 +5,7 @@ without moving money twice. The subprocess is this checkout's actual server.
 """
 import base64
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -26,9 +27,14 @@ class TransferReversalTests(unittest.TestCase):
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
         cls.url = 'http://127.0.0.1:' + str(port)
+        # The server persists its store on every write; give it a state file
+        # of its own so the run neither reads nor overwrites the default one
+        # shared by every other localstripe on this host.
+        cls.state = Path(cls.work.name) / 'state.pickle'
         cls.server = subprocess.Popen(
             [sys.executable, '-m', 'localstripe.server', '--from-scratch',
              '--port', str(port)], cwd=Path(__file__).resolve().parent,
+            env=dict(os.environ, LOCALSTRIPE_STATE_PATH=str(cls.state)),
             stdout=cls.log, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -62,6 +68,14 @@ class TransferReversalTests(unittest.TestCase):
                 return response.status, json.load(response)
         except urllib.error.HTTPError as error:
             return error.code, json.load(error)
+
+    def test_store_is_persisted_to_the_configured_state_path(self):
+        status, customer = self.call('POST', '/v1/customers', {
+            'email': 'state-path@test.example'})
+        self.assertEqual(status, 200, customer)
+        # pickle stores the id as its UTF-8 bytes, so the write is visible in
+        # the file named by LOCALSTRIPE_STATE_PATH.
+        self.assertIn(customer['id'].encode(), self.state.read_bytes())
 
     def test_metadata_scoped_reads_and_pagination_preserve_one_effect(self):
         status, account = self.call('POST', '/v1/accounts', {

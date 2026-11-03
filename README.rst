@@ -222,6 +222,15 @@ Flush stored data
 Flushing data programmatically can be useful to reset localstripe if your are
 using it with any test framework.
 
+Stored data is persisted to ``localstripe.pickle`` in the system temporary
+directory (``$TMPDIR``, falling back to ``/tmp``) and reloaded on start unless
+``--from-scratch`` is given. Set ``LOCALSTRIPE_STATE_PATH`` to persist it to
+another file:
+
+.. code:: shell
+
+ LOCALSTRIPE_STATE_PATH=/var/lib/localstripe/state.pickle localstripe
+
 Flushing stored data can be performed using the ``/_config/data`` route
 with DELETE http method:
 
