@@ -3122,6 +3122,80 @@ class Refund(StripeObject):
         return li
 
 
+class Dispute(StripeObject):
+    """A dispute of a charge: https://docs.stripe.com/api/disputes.
+
+    Stripe opens a dispute from the card network, and its API has no create
+    endpoint; in test mode a dispute comes from a test card. localstripe has
+    neither, so `POST /v1/disputes` (charge, optional amount and reason) lets
+    a test open one on a charge it holds. It sends `charge.dispute.created`,
+    as Stripe does. Retrieve, update (metadata) and list (`charge`,
+    `payment_intent`, `limit`, `starting_after`) follow Stripe's API."""
+    object = 'dispute'
+    _id_prefix = 'dp_'
+
+    def __init__(self, charge=None, amount=None, reason=None, metadata=None,
+                 **kwargs):
+        if kwargs:
+            raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+
+        amount = try_convert_to_int(amount)
+        try:
+            assert type(charge) is str and charge.startswith('ch_')
+            if amount is not None:
+                assert type(amount) is int and amount > 0
+            if reason is not None:
+                assert type(reason) is str and reason
+        except AssertionError:
+            raise UserError(400, 'Bad request')
+
+        charge_obj = Charge._api_retrieve(charge)
+        if charge_obj.status != 'succeeded':
+            raise UserError(400, 'Only a succeeded charge can be disputed.')
+
+        # All exceptions must be raised before this point.
+        super().__init__()
+
+        self.charge = charge
+        self.payment_intent = charge_obj.payment_intent
+        self.amount = amount if amount is not None else charge_obj.amount
+        self.currency = charge_obj.currency
+        self.reason = reason or 'general'
+        self.status = 'needs_response'
+        self.metadata = metadata or {}
+        self.evidence = {}
+        self.is_charge_refundable = False
+        self.balance_transactions = []
+
+        schedule_webhook(Event('charge.dispute.created', self))
+
+    @classmethod
+    def _api_delete(cls, id):
+        raise UserError(405, 'Method Not Allowed')
+
+    @classmethod
+    def _api_list_all(cls, url, charge=None, payment_intent=None, limit=None,
+                      starting_after=None):
+        try:
+            if charge is not None:
+                assert type(charge) is str and charge.startswith('ch_')
+            if payment_intent is not None:
+                assert (type(payment_intent) is str and
+                        payment_intent.startswith('pi_'))
+        except AssertionError:
+            raise UserError(400, 'Bad request')
+
+        li = super(Dispute, cls)._api_list_all(url, limit=limit,
+                                               starting_after=starting_after)
+        if charge is not None:
+            li._list = [d for d in li._list if d.charge == charge]
+        if payment_intent is not None:
+            li._list = [d for d in li._list
+                        if d.payment_intent == payment_intent]
+        li._list.sort(key=lambda i: i.created, reverse=True)
+        return li
+
+
 class Source(StripeObject):
     object = 'source'
     _id_prefix = 'src_'

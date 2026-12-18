@@ -25,7 +25,7 @@ from aiohttp import web
 
 from .resources import Account, BalanceTransaction, BillingPortalSession, \
     Charge, CheckoutSession, \
-    Coupon, Customer, Event, Invoice, InvoiceItem, PaymentIntent, \
+    Coupon, Customer, Dispute, Event, Invoice, InvoiceItem, PaymentIntent, \
     PaymentMethod, Payout, Plan, Price, Product, PromotionCode, Refund, \
     SetupIntent, Source, Subscription, SubscriptionItem, TaxRate, Token, \
     Transfer, extra_apis, store
@@ -277,9 +277,9 @@ for method, url, func in extra_apis:
     app.router.add_route(method, url, api_extra(func, url))
 
 
-for cls in (Account, BalanceTransaction, Charge, Coupon, Customer, Event,
-            Invoice, InvoiceItem, PaymentIntent, PaymentMethod, Payout, Plan,
-            Price, Product, PromotionCode, Refund, SetupIntent, Source,
+for cls in (Account, BalanceTransaction, Charge, Coupon, Customer, Dispute,
+            Event, Invoice, InvoiceItem, PaymentIntent, PaymentMethod, Payout,
+            Plan, Price, Product, PromotionCode, Refund, SetupIntent, Source,
             Subscription, SubscriptionItem, TaxRate, Token, Transfer,
             CheckoutSession, BillingPortalSession):
     for method, url, func in (

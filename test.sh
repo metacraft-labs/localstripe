@@ -1025,6 +1025,21 @@ txn=$(
   | grep -oE 'txn_\w+')
 [ -n "$txn" ]
 
+# a dispute opened on that charge (localstripe's own create: Stripe opens one
+# from the card network), retrieved, and listed by charge with the charge
+# expanded; a dispute cannot be deleted
+dp=$(curl -sSfg -u $SK: $HOST/v1/disputes \
+          -d charge=$charge -d reason=fraudulent \
+     | grep -oE 'dp_\w+' | head -n 1)
+[ -n "$dp" ]
+curl -sSfg -u $SK: $HOST/v1/disputes/$dp \
+  | grep -qE '"status": "needs_response"'
+curl -sSfg -u $SK: "$HOST/v1/disputes?charge=$charge&expand[]=data.charge" \
+  | grep -qE "\"id\": \"$charge\""
+code=$(curl -sg -o /dev/null -w "%{http_code}" \
+            -u $SK: -X DELETE $HOST/v1/disputes/$dp)
+[ "$code" = 405 ]
+
 # creating a customer with a payment method
 pm=$(curl -sSfg -u $SK: $HOST/v1/payment_methods \
           -d type=card \
