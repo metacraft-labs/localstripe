@@ -3322,9 +3322,35 @@ class Subscription(StripeObject):
                  payment_behavior='allow_incomplete',
                  trial_period_days=None, billing_cycle_anchor=None,
                  proration_behavior=None, promotion_code=None, coupon=None,
+                 billing_mode=None,
                  **kwargs):
         if kwargs:
             raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+
+        # billing_mode: how Stripe computes prorations, `classic` unless the
+        # request asks for `flexible`, which may name its
+        # `proration_discounts`. Stripe reports it on every subscription
+        # object, so a consumer that must observe it -- never default it --
+        # can be tested against this mock.
+        # https://docs.stripe.com/api/subscriptions/object#subscription_object-billing_mode
+        if billing_mode is None:
+            billing_mode = {'type': 'classic'}
+        try:
+            assert type(billing_mode) is dict
+            assert billing_mode.get('type') in ('classic', 'flexible')
+            flexible = billing_mode.get('flexible')
+            if flexible is not None:
+                assert billing_mode['type'] == 'flexible'
+                assert type(flexible) is dict
+                assert flexible.get('proration_discounts') in (
+                    None, 'itemized', 'included')
+        except AssertionError:
+            raise UserError(400, 'Bad request: billing_mode')
+        mode = {'type': billing_mode['type']}
+        if billing_mode['type'] == 'flexible':
+            mode['flexible'] = {'proration_discounts': (
+                billing_mode.get('flexible') or {}).get(
+                    'proration_discounts') or 'itemized'}
 
         # Legacy support (stripe-php still uses these parameters instead of
         # providing `items: [...]`):
@@ -3414,6 +3440,7 @@ class Subscription(StripeObject):
 
         self.customer = customer
         self.metadata = metadata or {}
+        self.billing_mode = mode
         self.tax_percent = tax_percent
         self.default_tax_rates = default_tax_rates
         self.application_fee_percent = None
