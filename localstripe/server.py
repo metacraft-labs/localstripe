@@ -266,6 +266,9 @@ def api_extra(func, url):
             data['tax_id'] = request.match_info['tax_id']
         if 'reversal_id' in request.match_info:
             data['reversal_id'] = request.match_info['reversal_id']
+        if 'product_feature_id' in request.match_info:
+            data['product_feature_id'] = \
+                request.match_info['product_feature_id']
         expand = data.pop('expand', None)
         return json_response(func(**data)._export(expand=expand))
     return f

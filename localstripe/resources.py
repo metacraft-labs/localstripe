@@ -2841,6 +2841,31 @@ class Price(StripeObject):
 
         schedule_webhook(Event('price.created', self))
 
+    def _update(self, **data):
+        # A form-encoded `active=false` (archiving a price,
+        # https://docs.stripe.com/api/prices/update#update_price-active) is
+        # a boolean, as Stripe reads it; the Plan that mirrors this price
+        # follows it, so a subscription cannot be created on an archived
+        # price through either name.
+        if 'active' in data:
+            active = try_convert_to_bool(data['active'])
+            if type(active) is not bool:
+                raise UserError(400, 'Bad request')
+            # "The default price must be an active price"
+            # (https://docs.stripe.com/products-prices/manage-prices#set-a-default-price):
+            # Stripe refuses to archive a product's default price until the
+            # product names another, and a product made in the Dashboard has
+            # its first price as its default.
+            if not active and self.product is not None:
+                product = Product._api_retrieve(self.product)
+                if getattr(product, 'default_price', None) == self.id:
+                    raise UserError(400, 'This price cannot be archived '
+                                         'because it is the default price '
+                                         'of its product')
+            data['active'] = active
+            self._plan.active = active
+        super()._update(**data)
+
     @classmethod
     def _api_list_all(cls, url, active=None, product=None, limit=None,
                       starting_after=None, **kwargs):
@@ -4425,3 +4450,144 @@ extra_apis.extend((
      CustomerBalanceTransaction._api_create_for_customer),
     ('GET', '/v1/customers/{id}/balance_transactions',
      CustomerBalanceTransaction._api_list_for_customer)))
+
+
+class Feature(StripeObject):
+    """Entitlements Features
+    (https://docs.stripe.com/api/entitlements/feature): create, list and
+    update, as in Stripe; no delete. A feature is archived by
+    `active=false`, which frees its lookup key for reuse, and the list
+    returns active features unless `archived=true` is asked for."""
+
+    object = 'entitlements.feature'
+    _id_prefix = 'feat_'
+
+    def __init__(self, name=None, lookup_key=None, metadata=None, **kwargs):
+        if kwargs:
+            raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+        try:
+            assert _type(name) is str and name
+            assert _type(lookup_key) is str and lookup_key
+            if metadata is not None:
+                assert _type(metadata) is dict
+        except AssertionError:
+            raise UserError(400, 'Bad request')
+        for f in Feature._all():
+            if f.active and f.lookup_key == lookup_key:
+                raise UserError(400, 'A feature with this lookup_key exists')
+
+        # All exceptions must be raised before this point.
+        super().__init__()
+
+        self.name = name
+        self.lookup_key = lookup_key
+        self.active = True
+        self.metadata = metadata or {}
+
+    @classmethod
+    def _all(cls):
+        return [value for key, value in store.items()
+                if key.startswith(cls.object + ':')]
+
+    @classmethod
+    def _api_list_features(cls, archived=None, lookup_key=None, limit=None,
+                           starting_after=None, **kwargs):
+        if kwargs:
+            raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+        archived = try_convert_to_bool(archived)
+        li = List('/v1/entitlements/features', limit=limit,
+                  starting_after=starting_after)
+        li._list = [f for f in cls._all()
+                    if f.active == (not archived)
+                    and (lookup_key is None or f.lookup_key == lookup_key)]
+        return li
+
+    @classmethod
+    def _api_create_feature(cls, **data):
+        return cls(**data)
+
+    @classmethod
+    def _api_update_feature(cls, id, name=None, active=None, metadata=None,
+                            **kwargs):
+        if kwargs:
+            raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+        obj = cls._api_retrieve(id)
+        active = try_convert_to_bool(active)
+        if name is not None:
+            obj.name = name
+        if active is not None:
+            obj.active = active
+        if metadata:
+            obj.metadata.update(metadata)
+        return obj
+
+
+class ProductFeature(StripeObject):
+    """A Feature attached to a Product
+    (https://docs.stripe.com/api/product-feature): attach, list, remove."""
+
+    object = 'product_feature'
+    _id_prefix = 'prodft_'
+
+    def __init__(self, product=None, entitlement_feature=None, **kwargs):
+        if kwargs:
+            raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+        Product._api_retrieve(product)
+        feature = Feature._api_retrieve(entitlement_feature)
+        for pf in ProductFeature._of(product):
+            if pf._feature == entitlement_feature:
+                raise UserError(400, 'The feature is already attached')
+
+        # All exceptions must be raised before this point.
+        super().__init__()
+
+        self._product = product
+        self._feature = feature.id
+
+    @property
+    def entitlement_feature(self):
+        return Feature._api_retrieve(self._feature)._export()
+
+    @classmethod
+    def _of(cls, product):
+        return [value for key, value in store.items()
+                if key.startswith(cls.object + ':')
+                and value._product == product]
+
+    @classmethod
+    def _api_attach(cls, id, entitlement_feature=None, **kwargs):
+        if kwargs:
+            raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+        return cls(product=id, entitlement_feature=entitlement_feature)
+
+    @classmethod
+    def _api_list_for_product(cls, id, limit=None, starting_after=None,
+                              **kwargs):
+        if kwargs:
+            raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+        Product._api_retrieve(id)
+        li = List('/v1/products/' + id + '/features', limit=limit,
+                  starting_after=starting_after)
+        li._list = cls._of(id)
+        return li
+
+    @classmethod
+    def _api_remove(cls, id, product_feature_id=None, **kwargs):
+        if kwargs:
+            raise UserError(400, 'Unexpected ' + ', '.join(kwargs.keys()))
+        obj = cls._api_retrieve(product_feature_id)
+        if obj._product != id:
+            raise UserError(404, 'Not Found')
+        del store[cls.object + ':' + obj.id]
+        return DeletedObject(obj.id, cls.object)
+
+
+extra_apis.extend((
+    ('GET', '/v1/entitlements/features', Feature._api_list_features),
+    ('POST', '/v1/entitlements/features', Feature._api_create_feature),
+    ('POST', '/v1/entitlements/features/{id}', Feature._api_update_feature),
+    ('POST', '/v1/products/{id}/features', ProductFeature._api_attach),
+    ('GET', '/v1/products/{id}/features',
+     ProductFeature._api_list_for_product),
+    ('DELETE', '/v1/products/{id}/features/{product_feature_id}',
+     ProductFeature._api_remove)))
