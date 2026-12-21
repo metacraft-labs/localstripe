@@ -330,16 +330,32 @@ app.router.add_delete('/_config/data', flush_store)
 def start():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=8420)
+    # The address to listen on. The default, '::', is upstream's: every
+    # interface, IPv4 and IPv6. A caller that must not expose the
+    # unauthenticated /_config routes (they re-point webhooks and wipe the
+    # store) to the network passes a loopback address, e.g. 127.0.0.1.
+    parser.add_argument('--host', default='::')
     parser.add_argument('--from-scratch', action='store_true')
     args = parser.parse_args()
 
     if not args.from_scratch:
         store.try_load_from_disk()
 
-    # Listen on both IPv4 and IPv6
-    sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(('::', args.port))
+    if args.host == '::':
+        # Listen on both IPv4 and IPv6
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(('::', args.port))
+    else:
+        # Exactly the address given, in its own family. AI_NUMERICHOST: a
+        # name could resolve to a non-loopback address the caller did not
+        # mean, so only a literal address is accepted.
+        family, kind, proto, _, address = socket.getaddrinfo(
+            args.host, args.port, type=socket.SOCK_STREAM,
+            flags=socket.AI_NUMERICHOST)[0]
+        sock = socket.socket(family, kind, proto)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(address)
 
     logger = logging.getLogger('aiohttp.access')
     logger.setLevel(logging.DEBUG)
